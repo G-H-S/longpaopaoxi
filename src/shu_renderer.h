@@ -578,6 +578,7 @@ private:
     float ornCordR1_ = 0.158f, ornCordR2_ = 0.152f;
     Vec3 ornKnotA_{}, ornKnotB_{};
     Vec3 ornStringA_{}, ornStringB_{};
+    Vec3 ornConnA_{}, ornConnB_{};   // short cord link from the ring gather point to the knot top
     Mat3 charmBasis_{};
     Vec3 charmCenter_{};
     static constexpr float CHARM_HW      = 0.056f;
@@ -746,46 +747,6 @@ private:
         }
         numSpikeCones_ = 2;
 
-        // ---- Horn ornament on the LEFT big ear (+X): red cord wraps + knot & charm hanging straight DOWN ----
-        {
-            Vec3 eBase = hornCones_[0].a;
-            Vec3 eMid  = hornCones_[0].b;
-            float eLen = length(eMid - eBase);
-            Vec3 eDir  = normalize(eMid - eBase);
-            ornEarBasis_ = Mat3::basisFromAxis(eDir, {0.0f, 0.0f, 1.0f});
-            ornCordC1_ = eBase + eDir * (eLen * 0.200f);
-            ornCordC2_ = eBase + eDir * (eLen * 0.310f);
-            ornCordR1_ = 0.160f;
-            ornCordR2_ = 0.155f;
-
-            // Gravity: the loose cord ends gather where the loop dips lowest on the front-outer side
-            Vec3 down{0.0f, -1.0f, 0.0f};
-            Vec3 dLow = normalize(down - eDir * dot(down, eDir));              // downhill in the ring plane
-            Vec3 dFwd = normalize(cross(dLow, eDir));                          // forward in the ring plane
-            constexpr float kGather = 14.0f * DEG2RAD;
-            Vec3 gather = ornCordC1_ + (dLow * std::cos(kGather) + dFwd * std::sin(kGather)) * 0.158f;
-
-            // One shared vertical hanging line, nudged just off the plush belly so nothing clips
-            Vec3 nRad = normalize(Vec3{gather.x, 0.0f, gather.z - 0.160f});
-            Vec3 hang = gather + nRad * 0.014f;
-
-            // Braided knot: vertical barrel hanging straight down from the gather point
-            ornKnotA_ = Vec3{hang.x, gather.y - 0.012f, hang.z};
-            ornKnotB_ = Vec3{hang.x, gather.y - 0.108f, hang.z};
-
-            // Charm hangs straight below the knot, resting tangent to the widest part of the left flank
-            Vec3 n = normalize(nRad + Vec3{0.0f, 0.0f, 0.05f});
-            Vec3 up{0.0f, 1.0f, 0.0f};
-            Vec3 w = normalize(cross(up, n));
-            charmBasis_ = {w, up, n};
-            float holeY = ornKnotB_.y - 0.050f;
-            charmCenter_ = Vec3{hang.x, holeY - (CHARM_HH - 0.032f), hang.z} - n * 0.004f;
-
-            // Thin red string: strictly vertical from the knot bottom into the charm hole
-            ornStringA_ = Vec3{hang.x, ornKnotB_.y + 0.004f, hang.z};
-            ornStringB_ = Vec3{hang.x, holeY - 0.008f, hang.z};
-        }
-
         // ---- 4 Leaf-shaped jade-teal feet ----
         Vec3 flNorm = Vec3{ 0.350f, 0.080f,  0.295f} + pose.footFL;
         Vec3 frNorm = Vec3{-0.350f, 0.080f,  0.295f} + pose.footFR;
@@ -806,6 +767,86 @@ private:
         footR_[1] = {0.168f, 0.078f, 0.112f};
         footR_[2] = {0.148f, 0.070f, 0.102f};
         footR_[3] = {0.148f, 0.070f, 0.102f};
+
+        // ---- Horn ornament on the LEFT big ear (+X): red cord wraps + knot & charm hanging straight DOWN ----
+        // The plush flank bulges past the ear ring once the head ellipsoid and the body capsule are
+        // smooth-unioned, so a plumb line dropped from the gather point would sink into the belly.
+        // Solve the smallest outward offset that keeps the whole assembly (cord, knot, string, charm)
+        // clear of the body and feet; the offset is recomputed every frame in the same space as the SDFs.
+        {
+            Vec3 eBase = hornCones_[0].a;
+            Vec3 eMid  = hornCones_[0].b;
+            float eLen = length(eMid - eBase);
+            Vec3 eDir  = normalize(eMid - eBase);
+            ornEarBasis_ = Mat3::basisFromAxis(eDir, {0.0f, 0.0f, 1.0f});
+            ornCordC1_ = eBase + eDir * (eLen * 0.200f);
+            ornCordC2_ = eBase + eDir * (eLen * 0.310f);
+            ornCordR1_ = 0.160f;
+            ornCordR2_ = 0.155f;
+
+            // Gravity: the loose cord ends gather where the loop dips lowest on the front-outer side
+            Vec3 down{0.0f, -1.0f, 0.0f};
+            Vec3 dLow = normalize(down - eDir * dot(down, eDir));              // downhill in the ring plane
+            Vec3 dFwd = normalize(cross(dLow, eDir));                          // forward in the ring plane
+            constexpr float kGather = 14.0f * DEG2RAD;
+            Vec3 gather = ornCordC1_ + (dLow * std::cos(kGather) + dFwd * std::sin(kGather)) * 0.158f;
+
+            // Outward radial of the left flank
+            Vec3 nRad = normalize(Vec3{gather.x, 0.0f, gather.z - 0.160f});
+            Vec3 n = normalize(nRad + Vec3{0.0f, 0.0f, 0.05f});
+            Vec3 up{0.0f, 1.0f, 0.0f};
+            Vec3 w = normalize(cross(up, n));
+
+            static constexpr float KNOT_RA = 0.038f, KNOT_RB = 0.046f, KNOT_LEN = 0.092f;
+            static constexpr float kClear = 0.013f;
+
+            Vec3 hang{}, knotA{}, knotB{}, charmC{};
+            float holeY = 0.0f;
+            float off = 0.0f;
+            for (int iter = 0; iter < 14; ++iter) {
+                hang   = gather + nRad * off;
+                knotA  = Vec3{hang.x, gather.y - 0.012f, hang.z};
+                knotB  = Vec3{hang.x, knotA.y - KNOT_LEN, hang.z};
+                holeY  = knotB.y - 0.050f;
+                charmC = Vec3{hang.x, holeY - (CHARM_HH - 0.032f), hang.z} - n * 0.004f;
+
+                // Distance from a sphere (p, r) to the plush body and the four feet (all in q-space)
+                auto clearOf = [&](const Vec3& p, float r) -> float {
+                    float d = evalBodySDF(p) - r;
+                    for (int f = 0; f < 4; ++f) {
+                        d = std::min(d, sdEllipsoid(p - footC_[f], footR_[f]) - r);
+                    }
+                    return d;
+                };
+                float minClear = 1e9f;
+                for (int iu = -1; iu <= 1; ++iu) {
+                    for (int iw = -1; iw <= 1; ++iw) {
+                        for (int sn = -1; sn <= 1; sn += 2) {
+                            Vec3 p = charmC + w * (CHARM_HW * iw) + up * (CHARM_HH * iu) + n * (CHARM_TH * sn);
+                            minClear = std::min(minClear, clearOf(p, 0.0f));
+                        }
+                    }
+                }
+                minClear = std::min(minClear, clearOf(knotA, KNOT_RA));
+                minClear = std::min(minClear, clearOf(lerp3(knotA, knotB, 0.5f), 0.5f * (KNOT_RA + KNOT_RB)));
+                minClear = std::min(minClear, clearOf(knotB, KNOT_RB));
+                minClear = std::min(minClear, clearOf(lerp3(gather, knotA, 0.75f), 0.016f));
+                minClear = std::min(minClear, clearOf(Vec3{hang.x, knotB.y + 0.004f, hang.z}, 0.0115f));
+                minClear = std::min(minClear, clearOf(Vec3{hang.x, holeY - 0.010f, hang.z}, 0.0115f));
+                if (minClear >= kClear) break;
+                off += std::max((kClear - minClear) * 1.05f + 0.002f, 0.003f);
+            }
+
+            ornKnotA_ = knotA;
+            ornKnotB_ = knotB;
+            ornStringA_ = Vec3{hang.x, knotB.y + 0.004f, hang.z};
+            ornStringB_ = Vec3{hang.x, holeY - 0.008f, hang.z};
+            charmBasis_ = {w, up, n};
+            charmCenter_ = charmC;
+            ornConnA_ = gather;
+            ornConnB_ = knotA + Vec3{0.0f, 0.004f, 0.0f};
+        }
+
 
         // ---- Tail fin anchor ----
         tailAnchor_ = pTailTip_;
@@ -828,8 +869,8 @@ private:
         partSphCam_[1] = toCam(hOff + Vec3{0.0f, 0.94f, 0.00f});
         partSphRad_[1] = 0.67f * maxScale;
 
-        partSphCam_[2] = toCam(hOff + Vec3{0.370f, 0.500f, 0.200f});
-        partSphRad_[2] = 0.440f * maxScale;
+        partSphCam_[2] = toCam(hOff + Vec3{0.375f, 0.470f, 0.040f});
+        partSphRad_[2] = 0.450f * maxScale;
 
         partSphCam_[3] = toCam(lerp3(Vec3{0.0f, 0.83f, -0.54f}, Vec3{0.0f, 0.76f, -0.35f}, longAmt_));
         partSphRad_[3] = lerpf(0.34f, 0.30f, longAmt_) * maxScale;
@@ -895,6 +936,10 @@ private:
         float d = std::min(dC1, dC2);
         uint8_t mat = MAT_REDCORD;
         float aux = 0.0f;
+
+        // 1b) Short red cord link from the ring gather point to the top of the knot
+        float dConn = sdTaperedCapsule(q, ornConnA_, ornConnB_, 0.016f, 0.016f);
+        if (dConn < d) { d = dConn; mat = MAT_REDCORD; aux = 0.0f; }
 
         // 2) Braided knot button (tapered barrel) at the outer-front side of the ear base
         float kt = 0.0f;
